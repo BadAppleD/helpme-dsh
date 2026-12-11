@@ -66,6 +66,48 @@ function processExists(pid) {
   }
 }
 
+function configuredEndpoint(env) {
+  const host = env.HELPME_DSH_HOST ?? "127.0.0.1";
+  const port = Number(env.HELPME_DSH_PORT ?? 3080);
+  if (host.length === 0 || !Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`Invalid managed DSH endpoint: ${host}:${String(env.HELPME_DSH_PORT ?? 3080)}`);
+  }
+  return { host, port, origin: `http://${host}:${port}` };
+}
+
+function connectionMatchesEndpoint(value, endpoint) {
+  try {
+    const parsed = new URL(value?.origin);
+    return parsed.protocol === "http:" &&
+      parsed.hostname === endpoint.host &&
+      Number(parsed.port || 80) === endpoint.port;
+  } catch {
+    return false;
+  }
+}
+
+async function isPortOccupied(endpoint) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: endpoint.host, port: endpoint.port });
+    let settled = false;
+    const finish = (occupied) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(occupied);
+    };
+    const timer = setTimeout(() => finish(true), 300);
+    socket.once("connect", () => {
+      clearTimeout(timer);
+      finish(true);
+    });
+    socket.once("error", (error) => {
+      clearTimeout(timer);
+      finish(error?.code !== "ECONNREFUSED" && error?.code !== "ENOTFOUND");
+    });
+  });
+}
+
 export async function requestManagedHost(command, {
   paths = managedHostPaths(),
   timeoutMs = DEFAULT_CONTROL_TIMEOUT_MS,
@@ -122,15 +164,28 @@ export async function ensureManagedHost({
   timeoutMs = Number(env.HELPME_DSH_START_TIMEOUT_MS ?? DEFAULT_START_TIMEOUT_MS),
 } = {}) {
   let release;
+  const endpoint = configuredEndpoint(env);
   try {
     release = await acquireLifecycleLock(paths);
     try {
-      return await requestManagedHost("connection", { paths });
-    } catch {
+      const value = await requestManagedHost("connection", { paths });
+      if (!connectionMatchesEndpoint(value, endpoint)) {
+        throw new Error(
+          `HelpMe DSH Host control socket belongs to ${String(value?.origin)}; refusing reuse for ${endpoint.origin}`,
+        );
+      }
+      return value;
+    } catch (error) {
+      if (error?.message?.includes("control socket belongs to")) throw error;
       const state = await readState(paths);
       if ((state?.status === "ready" || state?.status === "starting") && processExists(state.pid)) {
         throw new Error(
           `HelpMe DSH Host process ${state.pid} is alive but its control socket is unavailable; refusing to orphan or replace it`,
+        );
+      }
+      if (await isPortOccupied(endpoint)) {
+        throw new Error(
+          `HelpMe DSH Host port ${endpoint.port} is occupied but the managed control socket is unavailable; refusing to replace an unknown listener`,
         );
       }
       await rm(paths.socketPath, { force: true });
@@ -154,14 +209,20 @@ export async function ensureManagedHost({
       const failure = await readFailure(paths, startedAt);
       if (failure !== undefined) throw failure;
       try {
-        return await requestManagedHost("connection", { paths, timeoutMs: 500 });
+        const value = await requestManagedHost("connection", { paths, timeoutMs: 500 });
+        if (!connectionMatchesEndpoint(value, endpoint)) {
+          throw new Error(
+            `HelpMe DSH Host started at ${String(value?.origin)} instead of ${endpoint.origin}`,
+          );
+        }
+        return value;
       } catch (error) {
         lastError = error;
       }
       await delay(100);
     }
     throw new Error(
-      `HelpMe DSH Host did not become ready on 127.0.0.1:${env.HELPME_DSH_PORT ?? "3080"}`,
+      `HelpMe DSH Host did not become ready on ${endpoint.host}:${endpoint.port}`,
       { cause: lastError },
     );
   } finally {

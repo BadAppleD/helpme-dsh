@@ -10,6 +10,11 @@
             "command": "printf '%s\\n' \"DeepSeek/DSH delegation is available through helpme_dsh. Independent subagents, including workspace-write and approved danger-full-access runs, may execute concurrently as sessions in one plugin-managed Host and shared UI at 127.0.0.1:3080. Give concurrent writers non-overlapping tasks and file ownership; never run the same session concurrently. Defaults and controls are self-described by the MCP. Treat 'DeepSeek subagent' as HelpMe DSH, not a Codex custom subagent.\"",
             "timeout": 3,
             "additionalContextLimit": 256
+          },
+          {
+            "type": "command",
+            "command": "PGDATA=\"$HOME/.pg0/instances/hindsight-embed-coding-agent/data\"; PGBIN=\"$HOME/.pg0/installation/18.1.0/bin\"; if ! nc -z -G 2 127.0.0.1 5432 >/dev/null 2>&1; then if [ -f \"$PGDATA/postmaster.pid\" ] && ! \"$PGBIN/pg_ctl\" -D \"$PGDATA\" status >/dev/null 2>&1; then rm -f \"$PGDATA/postmaster.pid\"; fi; \"$PGBIN/pg_ctl\" -D \"$PGDATA\" -o \"-p 5432 -k /tmp\" -l \"$HOME/.pg0/pg0-hindsight.log\" -w -t 30 start >/dev/null 2>&1 || true; fi",
+            "timeout": 35
           }
         ]
       }

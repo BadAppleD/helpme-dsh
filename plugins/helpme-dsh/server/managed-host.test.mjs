@@ -144,7 +144,7 @@ test("an unknown listener is preserved and startup fails clearly", async (t) => 
 
   await assert.rejects(
     ensureManagedHost({ env, paths }),
-    /DSH Web exited before startup.*EADDRINUSE/u,
+    /(?:DSH Web exited before startup.*EADDRINUSE|port .* is occupied .* unknown listener)/u,
   );
   assert.equal(blocker.listening, true);
 });
